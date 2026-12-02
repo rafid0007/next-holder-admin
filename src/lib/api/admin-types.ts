@@ -441,6 +441,13 @@ export interface AdminGeoNode {
   nameBn?: string;
   areaType?: string;
   aliases?: string[];
+  /** Areas only: `admin_unit` (union / paurashava / ward), `locality` or `road`. */
+  level?: "admin_unit" | "locality" | "road";
+  /** Areas only: the union / paurashava / ward a locality or road lies in. */
+  parentId?: number | null;
+  parentName?: string | null;
+  reviewFlags?: string[];
+  sourceKey?: string | null;
 }
 
 export type { ApiServiceProviderApplication };

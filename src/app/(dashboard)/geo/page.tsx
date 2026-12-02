@@ -1,25 +1,37 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { MapPin, MapPinned, Plus, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, MapPin, MapPinned, Pencil, Plus, Trash2 } from "lucide-react";
 import { Card, CardBody } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, Input, SearchInput, Select } from "@/components/ui/field";
+import { SearchInput, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { DataTable, type Column } from "@/components/ui/table";
 import { Tabs } from "@/components/ui/tabs";
-import { EmptyState, FilterBar, PageHeader, StatCard } from "@/components/ui/misc";
+import { EmptyState, FilterBar, PageHeader } from "@/components/ui/misc";
 import { ErrorState, InlineError, TableSkeleton } from "@/components/ui/states";
 import { RequirePermission } from "@/components/layout/permission-gate";
 import { ApiError } from "@/lib/api/client";
 import { useApi } from "@/lib/api/hooks";
-import { createGeoNode, deleteGeoNode, listAdminGeo } from "@/lib/api/admin";
+import { deleteGeoNode, listAdminGeo } from "@/lib/api/admin";
 import type { AdminGeoNode } from "@/lib/api/admin-types";
 import { humanize, number } from "@/lib/utils";
+import {
+  AREA_LEVEL_LABELS,
+  LEVELS,
+  PICKER_PAGE_SIZE,
+  areaTypeLabel,
+  singular,
+  type AreaLevel,
+  type Level,
+} from "./geo-meta";
+import { LocationModal } from "./location-form";
 
-type Level = "divisions" | "districts" | "thanas" | "areas";
-const singular = { divisions: "division", districts: "district", thanas: "thana", areas: "area" } as const;
+const PAGE_SIZE = 50;
+const NO_PARENT = "none";
+
+const noResults = () => Promise.resolve(null);
 
 export default function GeoPage() {
   return (
@@ -29,24 +41,109 @@ export default function GeoPage() {
   );
 }
 
+function useDebounced<T>(value: T, delay = 300) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
+
 function Geo() {
   const [level, setLevel] = useState<Level>("divisions");
   const [search, setSearch] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
+  const [divisionId, setDivisionId] = useState("");
+  const [districtId, setDistrictId] = useState("");
+  const [thanaId, setThanaId] = useState("");
+  const [areaLevel, setAreaLevel] = useState<AreaLevel | "">("");
+  const [parentId, setParentId] = useState("");
+
+  const [editing, setEditing] = useState<AdminGeoNode | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<AdminGeoNode | null>(null);
+
+  const term = useDebounced(search.trim());
+
+  const showDivision = level !== "divisions";
+  const showDistrict = level === "thanas" || level === "areas";
+  const isArea = level === "areas";
+
+  /** What the list is narrowed to, in the admin API's query names. */
+  const filters = useMemo(
+    () => ({
+      search: term || undefined,
+      // The areas endpoint has no division filter; there the division only narrows the pickers.
+      divisionId: showDivision && !isArea ? divisionId || undefined : undefined,
+      districtId: showDistrict ? districtId || undefined : undefined,
+      thanaId: isArea ? thanaId || undefined : undefined,
+      level: isArea ? areaLevel || undefined : undefined,
+      parentId: isArea && thanaId ? parentId || undefined : undefined,
+    }),
+    [term, showDivision, showDistrict, isArea, divisionId, districtId, thanaId, areaLevel, parentId],
+  );
+
+  // The page number belongs to one level and filter set; changing either starts at page 1.
+  const listKey = JSON.stringify([level, filters]);
+  const [paging, setPaging] = useState({ key: listKey, page: 1 });
+  const page = paging.key === listKey ? paging.page : 1;
+  const goToPage = (next: number) => setPaging({ key: listKey, page: next });
 
   const feed = useApi(
     useCallback(
-      () => listAdminGeo(level, { search: search.trim() || undefined }),
-      [level, search],
+      () => listAdminGeo(level, { ...filters, page, page_size: PAGE_SIZE }),
+      [level, filters, page],
     ),
   );
-  // Divisions double as the parent picker for the create form.
-  const divisions = useApi(useCallback(() => listAdminGeo("divisions", { page_size: 100 }), []));
+
+  // Filter pickers, each narrowed by the one before it.
+  const divisions = useApi(
+    useCallback(() => listAdminGeo("divisions", { page_size: PICKER_PAGE_SIZE }), []),
+  );
+  const districts = useApi(
+    useCallback(
+      () =>
+        showDistrict && divisionId
+          ? listAdminGeo("districts", { divisionId, page_size: PICKER_PAGE_SIZE })
+          : noResults(),
+      [showDistrict, divisionId],
+    ),
+  );
+  const thanas = useApi(
+    useCallback(
+      () =>
+        isArea && districtId
+          ? listAdminGeo("thanas", { districtId, page_size: PICKER_PAGE_SIZE })
+          : noResults(),
+      [isArea, districtId],
+    ),
+  );
+  const adminUnits = useApi(
+    useCallback(
+      () =>
+        isArea && thanaId
+          ? listAdminGeo("areas", { thanaId, level: "admin_unit", page_size: PICKER_PAGE_SIZE })
+          : noResults(),
+      [isArea, thanaId],
+    ),
+  );
 
   const rows = useMemo(() => feed.data?.results ?? [], [feed.data]);
+  const count = feed.data?.count ?? 0;
+  const totalPages = feed.data?.total_pages ?? 1;
 
-  const parentOf = (node: AdminGeoNode) =>
-    node.thanaName ?? node.districtName ?? node.divisionName ?? "—";
+  const refreshAll = () => {
+    feed.refetch();
+    divisions.refetch();
+    districts.refetch();
+    thanas.refetch();
+    adminUnits.refetch();
+  };
+
+  const parentOf = (node: AdminGeoNode) => {
+    if (isArea) return [node.parentName, node.thanaName].filter(Boolean).join(" · ") || "—";
+    return node.districtName ?? node.divisionName ?? "—";
+  };
 
   const columns: Column<AdminGeoNode>[] = [
     {
@@ -58,27 +155,41 @@ function Geo() {
             <MapPin className="size-4" />
           </span>
           <span className="min-w-0">
-            <span className="text-ink block truncate text-[13px] font-medium">{row.name}</span>
+            <span className="text-ink block truncate text-[13px] font-medium">
+              {row.name}
+              {row.nameBn && <span className="text-ink-subtle ml-2 font-normal">{row.nameBn}</span>}
+            </span>
             <span className="text-ink-subtle block truncate font-mono text-xs">/{row.slug}</span>
           </span>
         </span>
       ),
     },
-    {
-      key: "parent",
-      header: "Parent",
-      hideOnMobile: true,
-      cell: (row) => <span className="text-ink-muted text-[13px]">{parentOf(row)}</span>,
-    },
-    {
-      key: "type",
-      header: "Type",
-      hideOnMobile: true,
-      cell: (row) =>
-        row.areaType ? <Badge tone="neutral">{humanize(row.areaType)}</Badge> : (
-          <span className="text-ink-subtle text-xs">—</span>
-        ),
-    },
+    ...(level === "divisions"
+      ? []
+      : [
+          {
+            key: "parent",
+            header: isArea ? "Union / ward · thana" : "Parent",
+            hideOnMobile: true,
+            cell: (row: AdminGeoNode) => (
+              <span className="text-ink-muted text-[13px]">{parentOf(row)}</span>
+            ),
+          },
+        ]),
+    ...(isArea
+      ? [
+          {
+            key: "type",
+            header: "Type",
+            hideOnMobile: true,
+            cell: (row: AdminGeoNode) => (
+              <Badge tone={row.level === "admin_unit" ? "brand" : "neutral"}>
+                {areaTypeLabel(row.areaType)}
+              </Badge>
+            ),
+          },
+        ]
+      : []),
     {
       key: "coords",
       header: "Coordinates",
@@ -87,7 +198,7 @@ function Geo() {
       cell: (row) => (
         <span className="text-ink-subtle font-mono text-xs">
           {row.latitude && row.longitude
-            ? `${Number(row.latitude).toFixed(3)}, ${Number(row.longitude).toFixed(3)}`
+            ? `${Number(row.latitude).toFixed(4)}, ${Number(row.longitude).toFixed(4)}`
             : "—"}
         </span>
       ),
@@ -97,21 +208,30 @@ function Geo() {
       header: "",
       align: "right",
       cell: (row) => (
-        <Button
-          size="icon"
-          variant="ghost"
-          aria-label={`Delete ${row.name}`}
-          onClick={async () => {
-            try {
-              await deleteGeoNode(singular[level], row.id);
-              feed.refetch();
-            } catch {
-              /* the 409 explains itself in the list once refetched */
-            }
-          }}
-        >
-          <Trash2 className="size-3.5" />
-        </Button>
+        <span className="flex justify-end gap-1">
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={`Edit ${row.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              setEditing(row);
+            }}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={`Delete ${row.name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              setDeleting(row);
+            }}
+          >
+            <Trash2 className="size-3.5" />
+          </Button>
+        </span>
       ),
     },
   ];
@@ -120,52 +240,120 @@ function Geo() {
     <>
       <PageHeader
         title="Locations"
-        description="The Bangladesh administrative hierarchy used for addresses and search."
+        description="The Bangladesh address hierarchy: division → district → thana → union / ward → locality."
         actions={
-          <Button variant="primary" onClick={() => setCreateOpen(true)}>
-            <Plus className="size-4" /> Add location
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            <Plus className="size-4" /> Add {singular[level]}
           </Button>
         }
       />
 
-      <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Divisions"
-          value={number(divisions.data?.count ?? 0)}
-          icon={<MapPinned className="size-4" />}
-        />
-        <StatCard
-          label={`${humanize(level)} loaded`}
-          value={number(feed.data?.count ?? 0)}
-          hint="matching the filter"
-        />
-        <StatCard label="On this page" value={number(rows.length)} />
-        <StatCard
-          label="With coordinates"
-          value={number(rows.filter((r) => r.latitude && r.longitude).length)}
-        />
-      </div>
-
       <Card>
         <Tabs
-          items={(["divisions", "districts", "thanas", "areas"] as Level[]).map((id) => ({
-            id,
-            label: humanize(id),
-          }))}
+          items={LEVELS.map((id) => ({ id, label: humanize(id) }))}
           value={level}
           onChange={(id) => setLevel(id as Level)}
           className="px-3"
         />
         <FilterBar>
           <SearchInput
-            placeholder="Search by name or slug…"
+            placeholder={isArea ? "Search name, Bangla name or slug…" : "Search by name or slug…"}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full sm:w-80"
+            className="w-full sm:w-72"
           />
-          <span className="text-ink-subtle ml-auto text-[13px]">
-            {number(feed.data?.count ?? 0)} total
-          </span>
+          {showDivision && (
+            <Select
+              aria-label="Division"
+              value={divisionId}
+              onChange={(e) => {
+                setDivisionId(e.target.value);
+                setDistrictId("");
+                setThanaId("");
+                setParentId("");
+              }}
+              className="w-full sm:w-40"
+            >
+              <option value="">All divisions</option>
+              {(divisions.data?.results ?? []).map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {showDistrict && (
+            <Select
+              aria-label="District"
+              value={districtId}
+              disabled={!divisionId}
+              onChange={(e) => {
+                setDistrictId(e.target.value);
+                setThanaId("");
+                setParentId("");
+              }}
+              className="w-full sm:w-40"
+            >
+              <option value="">All districts</option>
+              {(districts.data?.results ?? []).map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {isArea && (
+            <Select
+              aria-label="Thana"
+              value={thanaId}
+              disabled={!districtId}
+              onChange={(e) => {
+                setThanaId(e.target.value);
+                setParentId("");
+              }}
+              className="w-full sm:w-40"
+            >
+              <option value="">All thanas</option>
+              {(thanas.data?.results ?? []).map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {isArea && (
+            <Select
+              aria-label="Union or ward"
+              value={parentId}
+              disabled={!thanaId}
+              onChange={(e) => setParentId(e.target.value)}
+              className="w-full sm:w-44"
+            >
+              <option value="">Any union / ward</option>
+              <option value={NO_PARENT}>Not in a union / ward</option>
+              {(adminUnits.data?.results ?? []).map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          {isArea && (
+            <Select
+              aria-label="Level"
+              value={areaLevel}
+              onChange={(e) => setAreaLevel(e.target.value as AreaLevel | "")}
+              className="w-full sm:w-36"
+            >
+              <option value="">All levels</option>
+              {(Object.keys(AREA_LEVEL_LABELS) as AreaLevel[]).map((id) => (
+                <option key={id} value={id}>
+                  {AREA_LEVEL_LABELS[id]}
+                </option>
+              ))}
+            </Select>
+          )}
+          <span className="text-ink-subtle ml-auto text-[13px]">{number(count)} total</span>
         </FilterBar>
 
         {feed.error ? (
@@ -179,137 +367,150 @@ function Geo() {
             <EmptyState
               icon={<MapPinned className="size-5" />}
               title="No locations match"
-              description="Try a different name or switch level."
+              description="Try a different name or loosen the filters."
             />
           </CardBody>
         ) : (
-          <DataTable columns={columns} rows={rows} rowKey={(row) => row.id} pageSize={15} />
+          <>
+            <DataTable
+              columns={columns}
+              rows={rows}
+              rowKey={(row) => row.id}
+              onRowClick={setEditing}
+              pageSize={PAGE_SIZE}
+            />
+            {totalPages > 1 && (
+              <div className="border-line flex items-center justify-end gap-2 border-t px-4 py-3">
+                <span className="text-ink-subtle mr-auto text-[13px]">
+                  {number((page - 1) * PAGE_SIZE + 1)}–{number(Math.min(page * PAGE_SIZE, count))} of{" "}
+                  {number(count)}
+                </span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Previous page"
+                  disabled={page <= 1 || feed.loading}
+                  onClick={() => goToPage(page - 1)}
+                >
+                  <ChevronLeft className="size-4" />
+                </Button>
+                <span className="text-ink-muted text-[13px]">
+                  {number(page)} / {number(totalPages)}
+                </span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Next page"
+                  disabled={page >= totalPages || feed.loading}
+                  onClick={() => goToPage(page + 1)}
+                >
+                  <ChevronRight className="size-4" />
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </Card>
 
       <p className="text-ink-subtle mt-4 text-center text-xs">
-        Deleting a node removes everything under it, and is refused while any property or provider
-        still references it.
+        Click a row to edit it. Deleting removes everything under it, and is refused while any
+        property or provider still uses it.
       </p>
 
-      <CreateLocationModal
-        open={createOpen}
-        level={level}
-        divisions={divisions.data?.results ?? []}
-        onClose={() => setCreateOpen(false)}
-        onDone={feed.refetch}
-      />
+      {(creating || editing) && (
+        <LocationModal
+          key={editing ? `edit-${level}-${editing.id}` : `new-${level}`}
+          level={level}
+          node={editing ?? undefined}
+          defaults={{
+            divisionId,
+            districtId,
+            thanaId,
+            parentId: parentId === NO_PARENT ? "" : parentId,
+          }}
+          onClose={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
+          onSaved={refreshAll}
+        />
+      )}
+
+      {deleting && (
+        <DeleteLocationModal
+          level={level}
+          node={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={refreshAll}
+        />
+      )}
     </>
   );
 }
 
-function CreateLocationModal({
-  open,
+function DeleteLocationModal({
   level,
-  divisions,
+  node,
   onClose,
-  onDone,
+  onDeleted,
 }: {
-  open: boolean;
   level: Level;
-  divisions: AdminGeoNode[];
+  node: AdminGeoNode;
   onClose: () => void;
-  onDone: () => void;
+  onDeleted: () => void;
 }) {
-  const [target, setTarget] = useState<Level>(level);
-  const [name, setName] = useState("");
-  const [parentId, setParentId] = useState("");
-  const [latitude, setLatitude] = useState("");
-  const [longitude, setLongitude] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
-
-  // Districts hang off divisions; deeper levels need their own parent list.
-  const parents = useApi(
-    useCallback(() => {
-      if (target === "districts") return Promise.resolve({ results: divisions } as never);
-      if (target === "thanas") return listAdminGeo("districts", { page_size: 100 });
-      if (target === "areas") return listAdminGeo("thanas", { page_size: 100 });
-      return Promise.resolve({ results: [] } as never);
-    }, [target, divisions]),
-  );
-
-  const parentField = { districts: "divisionId", thanas: "districtId", areas: "thanaId" } as const;
+  const below: Record<Level, string> = {
+    divisions: "This also deletes its districts, thanas and areas.",
+    districts: "This also deletes its thanas and areas.",
+    thanas: "This also deletes its areas.",
+    areas:
+      node.level === "admin_unit"
+        ? "Its localities and roads stay, directly under the thana."
+        : "Nothing else is affected.",
+  };
 
   return (
     <Modal
-      open={open}
+      open
       onClose={onClose}
       size="sm"
-      title="Add a location"
-      description="New nodes slot into the existing division → district → thana → area chain."
+      title={`Delete ${node.name}?`}
+      description={`${below[level]} It can't be undone.`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button
-            variant="primary"
-            disabled={busy || !name.trim() || (target !== "divisions" && !parentId)}
+            variant="danger"
+            disabled={busy}
             onClick={async () => {
               setBusy(true);
               setFailure(null);
               try {
-                await createGeoNode(target, {
-                  name,
-                  ...(target === "divisions"
-                    ? {}
-                    : { [parentField[target as keyof typeof parentField]]: Number(parentId) }),
-                  ...(latitude ? { latitude } : {}),
-                  ...(longitude ? { longitude } : {}),
-                });
-                onDone();
+                await deleteGeoNode(singular[level], node.id);
+                onDeleted();
                 onClose();
-                setName("");
               } catch (caught) {
-                setFailure(caught instanceof ApiError ? caught : new ApiError(0, "Could not create"));
+                setFailure(caught instanceof ApiError ? caught : new ApiError(0, "Could not delete"));
               } finally {
                 setBusy(false);
               }
             }}
           >
-            {busy ? "Adding…" : "Add location"}
+            {busy ? "Deleting…" : "Delete"}
           </Button>
         </>
       }
     >
-      <div className="space-y-5">
-        {failure && <InlineError error={failure} />}
-        <Field label="Level">
-          <Select value={target} onChange={(e) => setTarget(e.target.value as Level)}>
-            <option value="divisions">Division</option>
-            <option value="districts">District</option>
-            <option value="thanas">Thana</option>
-            <option value="areas">Area</option>
-          </Select>
-        </Field>
-        {target !== "divisions" && (
-          <Field label="Parent" hint="Required for anything below a division.">
-            <Select value={parentId} onChange={(e) => setParentId(e.target.value)}>
-              <option value="">Select a parent…</option>
-              {((parents.data as { results?: AdminGeoNode[] } | null)?.results ?? []).map((node) => (
-                <option key={node.id} value={node.id}>
-                  {node.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Banasree" />
-        </Field>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Latitude">
-            <Input value={latitude} onChange={(e) => setLatitude(e.target.value)} placeholder="23.7651" />
-          </Field>
-          <Field label="Longitude">
-            <Input value={longitude} onChange={(e) => setLongitude(e.target.value)} placeholder="90.4260" />
-          </Field>
-        </div>
-      </div>
+      {failure ? (
+        <InlineError error={failure} />
+      ) : (
+        <p className="text-ink-muted text-[13px]">
+          If a property or service provider still uses it, the delete is refused and you&apos;ll
+          see which.
+        </p>
+      )}
     </Modal>
   );
 }
