@@ -40,7 +40,7 @@ deep-linking shows an explanation rather than a failed request.
 | `/subscriptions` | Plan CRUD, MRR, subscribers, assigning a user's plan | `subscriptions.view` |
 | `/credits` | Packages, every wallet, the full ledger, grant/refund/deduct | `credits.view` |
 | `/taxonomy` | Categories, types and amenities, including inactive rows | `listings.view` |
-| `/geo` | Division → district → thana → area, with create and cascade delete | `geo.manage` |
+| `/geo` | Division → district → thana → union / ward → locality: browse with drill-down filters, add, edit (parent, type, Bangla name, spellings, coordinates) and delete. Only the Super admin role holds `geo.manage` by default | `geo.manage` |
 | `/staff` | Staff members, role assignment, and a role editor over the permission catalog | `staff.view` |
 | `/audit` | Every staff write with before/after snapshots | `audit.view` |
 | `/notifications` · `/settings` | The admin's own inbox, and console configuration | — |

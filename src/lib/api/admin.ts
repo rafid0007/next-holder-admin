@@ -225,6 +225,12 @@ export const createGeoNode = (
   body: Record<string, unknown>,
 ) => api.post<AdminGeoNode>(admin.geo[level], body);
 
+export const updateGeoNode = (
+  level: "division" | "district" | "thana" | "area",
+  id: number,
+  body: Record<string, unknown>,
+) => api.patch<AdminGeoNode>(admin.geo[level](id), body);
+
 export const deleteGeoNode = (
   level: "division" | "district" | "thana" | "area",
   id: number,
