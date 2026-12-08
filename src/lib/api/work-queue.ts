@@ -2,7 +2,7 @@
 
 import { useCallback } from "react";
 import { useApi } from "./hooks";
-import { listAdminBookings, listAdminRentBills, getDashboardStats } from "./admin";
+import { listAdminBookings, listAdminRentBills, getDashboardStats, listReviewReports } from "./admin";
 import { listNotifications } from "./resources";
 import { useAdminSession } from "./admin-session";
 import type { BadgeKey } from "@/components/layout/nav";
@@ -42,6 +42,15 @@ export function useWorkQueue(): WorkQueue {
       [can],
     ),
   );
+  const reviewReports = useApi(
+    useCallback(
+      () =>
+        can("reviews.view")
+          ? quiet(listReviewReports({ status: "open", page_size: 1 }))
+          : Promise.resolve(null),
+      [can],
+    ),
+  );
   const notifications = useApi(
     useCallback(() => quiet(listNotifications({ status: "unread" })), []),
   );
@@ -56,6 +65,7 @@ export function useWorkQueue(): WorkQueue {
       moderation != null
         ? moderation.openProvisionalReports + moderation.openComplaints
         : undefined,
+    openReviewReports: reviewReports.data?.count,
     unreadNotifications: notifications.data?.count,
   };
 }
