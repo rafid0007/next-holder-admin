@@ -9,7 +9,7 @@ import type {
   AdminSubscription, AdminSubscriptionPlan, AdminUser, AdminUserActivity, AdminUserDetail,
   ApiServiceProviderApplication, AuditLogEntry, BookingComplaint, DashboardStats,
   PermissionCatalogEntry, PermissionCode, ProvisionalReport, StaffMember, StaffRole, Timeseries,
-  TimeseriesMetric, AdminAmenity,
+  TimeseriesMetric, AdminAmenity, AdminReview, AdminReviewReport,
 } from "./admin-types";
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -165,6 +165,22 @@ export const updateComplaint = (
   id: number,
   body: { status?: string; adminNote?: string },
 ) => api.patch<BookingComplaint>(admin.complaint(id), body);
+
+/* ---- reviews ---- */
+
+export const listAdminReviews = (query: Query = {}) =>
+  api.list<AdminReview>(admin.reviews, page(query));
+export const hideReviewAdmin = (id: number, reason: string) =>
+  api.post<AdminReview>(admin.hideReview(id), { reason });
+export const unhideReviewAdmin = (id: number, reason?: string) =>
+  api.post<AdminReview>(admin.unhideReview(id), reason ? { reason } : {});
+export const listReviewReports = (query: Query = {}) =>
+  api.list<AdminReviewReport>(admin.reviewReports, page(query));
+export const resolveReviewReport = (
+  id: number,
+  action: "dismiss" | "hide_review",
+  note?: string,
+) => api.post<AdminReviewReport>(admin.resolveReviewReport(id), { action, note });
 
 /* ---- dashboard & reports ---- */
 

@@ -223,6 +223,11 @@ export const admin = {
   resolveProvisionalReport: (id: number) => `/admin/provisional-reports/${id}/resolve`,
   complaints: "/admin/complaints",
   complaint: (id: number) => `/admin/complaints/${id}`,
+  reviews: "/admin/reviews",
+  hideReview: (id: number) => `/admin/reviews/${id}/hide`,
+  unhideReview: (id: number) => `/admin/reviews/${id}/unhide`,
+  reviewReports: "/admin/review-reports",
+  resolveReviewReport: (id: number) => `/admin/review-reports/${id}/resolve`,
 
   dashboardStats: "/admin/dashboard/stats",
   financeSummary: "/admin/finance/summary",

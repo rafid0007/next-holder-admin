@@ -1,7 +1,7 @@
 import {
   Banknote, Bell, Building2, CalendarCheck, Coins, CreditCard, FileText, Gavel, LayoutDashboard,
   MapPinned, MessageSquare, Receipt, Settings, ShieldCheck, Store, Tags, Ticket, TrendingUp,
-  Users, Wrench, ScrollText,
+  Users, Wrench, ScrollText, Star,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { PermissionCode } from "@/lib/api/admin-types";
@@ -23,6 +23,7 @@ export type BadgeKey =
   | "billsToVerify"
   | "providerApplications"
   | "openModeration"
+  | "openReviewReports"
   | "unreadNotifications";
 
 export interface NavSection {
@@ -85,6 +86,13 @@ export const navSections: NavSection[] = [
         icon: Gavel,
         permissions: ["reports.view", "complaints.view"],
         badgeKey: "openModeration",
+      },
+      {
+        href: "/reviews",
+        label: "Reviews",
+        icon: Star,
+        permissions: ["reviews.view"],
+        badgeKey: "openReviewReports",
       },
     ],
   },

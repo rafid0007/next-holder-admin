@@ -20,6 +20,7 @@ export type PermissionCode =
   | "providers.view" | "providers.review"
   | "reports.view" | "reports.resolve"
   | "complaints.view" | "complaints.manage"
+  | "reviews.view" | "reviews.moderate"
   | "operations.view" | "promotions.view" | "promotions.manage"
   | "taxonomy.manage" | "geo.manage"
   | "staff.view" | "staff.manage" | "audit.view";
@@ -451,3 +452,45 @@ export interface AdminGeoNode {
 }
 
 export type { ApiServiceProviderApplication };
+
+/* ---- reviews ---- */
+
+export type ReviewStatus = "pending_reveal" | "published" | "hidden";
+export type ReviewReportStatus = "open" | "dismissed" | "actioned";
+export type ReviewReportReason = "fake" | "offensive" | "personal_info" | "irrelevant" | "other";
+
+export interface AdminReview {
+  id: number;
+  target: "user" | "property";
+  rating: number;
+  comment: string;
+  status: ReviewStatus;
+  reviewer: ApiContact & { phoneNumber: string };
+  reviewee: (ApiContact & { phoneNumber: string }) | null;
+  revieweeRole: "tenant" | "landlord" | "service_provider" | "";
+  property: { id: number; title: string } | null;
+  sourceType: "booking" | "booking_group" | "lease" | "work_order";
+  sourceId: number;
+  period: "final" | "midterm";
+  publishedAt: string | null;
+  response: string;
+  respondedAt: string | null;
+  hiddenReason: string;
+  hiddenAt: string | null;
+  hiddenBy: ApiContact | null;
+  openReportCount: number;
+  createdAt: string;
+}
+
+export interface AdminReviewReport {
+  id: number;
+  review: AdminReview;
+  reporter: ApiContact & { phoneNumber: string };
+  reason: ReviewReportReason;
+  details: string;
+  status: ReviewReportStatus;
+  resolutionNote: string;
+  resolvedBy: ApiContact | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
